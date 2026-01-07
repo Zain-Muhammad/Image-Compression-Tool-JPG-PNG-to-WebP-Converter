@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Image Compressor</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <style>
+        :root { --primary: #4a90e2; --primary-light: #eef4fb; --danger: #e74c3c; --bg: #f5f7fa; --card: #ffffff; }
+        body { font-family: 'Segoe UI', sans-serif; background: var(--bg); color: #333; margin: 0; padding: 20px; }
+        
+        .container { max-width: 900px; margin: 0 auto; }
+        
+        /* Controls Area */
+        .controls { background: var(--card); padding: 20px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); margin-bottom: 20px; }
+        .top-bar { display: flex; flex-wrap: wrap; gap: 15px; align-items: center; justify-content: space-between; margin-bottom: 15px; }
+        
+        /* NEW: Drop Zone Styling */
+        .drop-zone {
+            border: 2px dashed #cbd5e0;
+            border-radius: 8px;
+            padding: 20px;
+            text-align: center;
+            background: #fafbfc;
+            transition: all 0.2s;
+            cursor: pointer;
+            position: relative;
+            flex: 1;
+        }
+        
+        .drop-zone:hover, .drop-zone--over {
+            border-color: var(--primary);
+            background: var(--primary-light);
+        }
+
+        .drop-zone p { margin: 10px 0 0; color: #7f8c8d; font-size: 0.9rem; pointer-events: none; }
+        
+        /* Hidden Input covering the zone for click */
+        .drop-zone input[type=file] {
+            position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+            opacity: 0; cursor: pointer;
+        }
+
+        .settings-bar { border-top: 1px solid #eee; padding-top: 15px; display: flex; align-items: center; gap: 20px; flex-wrap: wrap;}
+        
+        .format-selector select { padding: 10px; border-radius: 5px; border: 1px solid #ddd; }
+        
+        /* Buttons */
+        .btn { background: var(--primary); color: white; padding: 10px 20px; border: none; border-radius: 5px; cursor: pointer; transition: 0.2s; font-size: 0.9rem; font-weight: 500;}
+        .btn:hover { opacity: 0.9; }
+        .btn-green { background: #2ecc71; }
+        .btn-danger { background: var(--danger); }
+        .btn-outline { background: transparent; border: 1px solid var(--primary); color: var(--primary); }
+        
+        /* Quality Slider */
+        .quality-control { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 200px; }
+        .quality-control label { font-weight: bold; font-size: 0.9rem; }
+        input[type=range] { flex: 1; cursor: pointer; }
+        .range-value { background: #eee; padding: 2px 8px; border-radius: 4px; font-weight: bold; min-width: 30px; text-align: center;}
+
+        /* Grid & Cards */
+        .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 15px; }
+        .card { background: var(--card); border-radius: 10px; padding: 10px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); display: flex; flex-direction: column; gap: 8px; position: relative; }
+        
+        .thumb-area { height: 140px; display: flex; align-items: center; justify-content: center; background: #eee; border-radius: 8px; overflow: hidden; }
+        .thumb-area img { max-width: 100%; max-height: 100%; object-fit: contain; }
+        
+        .info { font-size: 0.8rem; }
+        .badge { background: #eee; padding: 2px 6px; border-radius: 4px; }
+        .badge-success { background: #d4edda; color: #155724; }
+        
+        .actions { margin-top: auto; display: flex; gap: 5px; }
+        .actions button, .actions a { flex: 1; text-align: center; text-decoration: none; padding: 6px; border-radius: 4px; font-size: 0.8rem; color: white; background: var(--primary); border:none; cursor: pointer; }
+        .btn-dl { opacity: 0.5; pointer-events: none; }
+        .btn-dl.ready { opacity: 1; pointer-events: auto; }
+        
+        /* Close Button (X) */
+        .close-btn {
+            position: absolute; top: -6px; right: -6px;
+            background: var(--danger); color: white;
+            width: 22px; height: 22px; border-radius: 50%;
+            text-align: center; line-height: 22px;
+            cursor: pointer; font-weight: bold; font-size: 14px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+            z-index: 10; transition: transform 0.2s;
+        }
+        .close-btn:hover { transform: scale(1.1); }
+        
+        .loader { width: 14px; height: 14px; border: 2px solid #fff; border-top: 2px solid transparent; border-radius: 50%; animation: spin 1s linear infinite; display: none; margin: 0 auto; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        .button-wrapper{
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        @media (max-width: 600px) {
+            .top-bar { flex-direction: column; align-items: flex-start; }
+            .settings-bar { flex-direction: column; align-items: flex-start; }
+            .button-wrapper{
+                width: 100%;
+            }
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="controls">
+        <div class="top-bar">
+            <h3 style="margin-right: 20px;">Compressor</h3>
+            
+            <!-- NEW: Drop Zone -->
+            <div class="drop-zone" id="dropZone">
+                <span style="font-size: 24px;">📂</span>
+                <div><strong>Click to Select</strong> or Drag Files Here</div>
+                <input type="file" id="fileInput" multiple accept="image/*">
+            </div>
+
+            <!-- Action Buttons Area -->
+            <div class="button-wrapper">
+                <button class="btn btn-green" id="processBtn" style="display:none;">⚡ Convert All</button>
+                <button class="btn btn-outline" id="downloadAllBtn" style="display:none;">⬇ Zip</button>
+                <button class="btn btn-danger" id="clearAllBtn" style="display:none;">🗑 Clear All</button>
+            </div>
+        </div>
+
+        <div class="settings-bar">
+            <div class="format-selector">
+                <select id="formatSelect">
+                    <option value="webp">WebP (Best)</option>
+                    <option value="jpeg">JPEG</option>
+                    <option value="png">PNG (Lossless)</option>
+                </select>
+            </div>
+            
+            <div class="quality-control" id="qualityWrapper">
+                <label>Quality:</label>
+                <input type="range" id="qualityRange" min="1" max="100" value="80">
+                <span class="range-value" id="qualityValue">80%</span>
+            </div>
+            <div id="pngMsg" style="display:none; color:#e67e22; font-size:0.85rem; flex: 1;">
+                Quality < 90% reduces colors (8-bit) for max savings.
+            </div>
+        </div>
+    </div>
+    
+    <div id="grid" class="grid"></div>
+</div>
+
+<script>
+    // Elements
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+    const grid = document.getElementById('grid');
+    const processBtn = document.getElementById('processBtn');
+    const clearAllBtn = document.getElementById('clearAllBtn');
+    const downloadAllBtn = document.getElementById('downloadAllBtn');
+    const formatSelect = document.getElementById('formatSelect');
+    const qualityRange = document.getElementById('qualityRange');
+    const qualityValue = document.getElementById('qualityValue');
+    const qualityWrapper = document.getElementById('qualityWrapper');
+    const pngMsg = document.getElementById('pngMsg');
+
+    let fileQueue = [];
+    let processedImages = {};
+
+    // --- 1. DRAG & DROP LOGIC ---
+    
+    // Highlight drop zone on drag over
+    dropZone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropZone.classList.add('drop-zone--over');
+    });
+
+    ['dragleave', 'dragend'].forEach(type => {
+        dropZone.addEventListener(type, () => dropZone.classList.remove('drop-zone--over'));
+    });
+
+    // Handle File Drop
+    dropZone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropZone.classList.remove('drop-zone--over');
+        
+        if (e.dataTransfer.files.length) {
+            handleFiles(e.dataTransfer.files);
+        }
+    });
+
+    // Handle Click Selection
+    fileInput.addEventListener('change', (e) => {
+        if (e.target.files.length) {
+            handleFiles(e.target.files);
+            // Reset input so same file can be selected again if cleared
+            fileInput.value = '';
+        }
+    });
+
+    // Unified File Handler
+    function handleFiles(files) {
+        const fileArray = Array.from(files).filter(file => file.type.startsWith('image/'));
+        if (fileArray.length === 0) return;
+
+        fileQueue = fileQueue.concat(fileArray);
+        renderGrid();
+    }
+
+    // --- END DRAG & DROP ---
+
+    // UI Listeners
+    qualityRange.addEventListener('input', (e) => qualityValue.innerText = e.target.value + "%");
+    
+    formatSelect.addEventListener('change', (e) => {
+        qualityWrapper.style.display = 'flex';
+        if(e.target.value === 'png') {
+            pngMsg.style.display = 'block';
+        } else {
+            pngMsg.style.display = 'none';
+        }
+    });
+
+    // Clear All Logic
+    clearAllBtn.addEventListener('click', () => {
+        if(confirm("Remove all images?")) {
+            fileQueue = [];
+            processedImages = {};
+            renderGrid();
+        }
+    });
+
+    // Render Grid
+    function renderGrid() {
+        grid.innerHTML = ''; 
+        
+        if (fileQueue.length > 0) {
+            processBtn.style.display = 'block';
+            clearAllBtn.style.display = 'block';
+        } else {
+            processBtn.style.display = 'none';
+            clearAllBtn.style.display = 'none';
+            downloadAllBtn.style.display = 'none';
+        }
+
+        fileQueue.forEach((file, index) => {
+            const url = URL.createObjectURL(file);
+            const card = document.createElement('div');
+            card.className = 'card';
+            card.innerHTML = `
+                <div class="close-btn" onclick="removeFile(${index})" title="Remove">×</div>
+                <div class="thumb-area"><img src="${url}"></div>
+                <div class="info">
+                    <div style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"><strong>${file.name}</strong></div>
+                    <div>Orig: <span class="badge">${formatBytes(file.size)}</span></div>
+                    <div id="res-${index}" style="display:none; color:#2ecc71; margin-top:5px;">
+                        <span id="new-${index}">...</span> 
+                        <span class="badge badge-success" id="save-${index}">0%</span>
+                    </div>
+                </div>
+                <div class="actions">
+                    <a href="#" class="btn-dl" id="dl-${index}" download>
+                        <div class="loader" id="load-${index}"></div>
+                        <span id="txt-${index}">Download</span>
+                    </a>
+                </div>
+            `;
+            grid.appendChild(card);
+        });
+    }
+
+    // Remove Single File
+    window.removeFile = function(index) {
+        fileQueue.splice(index, 1);
+        processedImages = {}; 
+        downloadAllBtn.style.display = 'none';
+        renderGrid();
+    };
+
+    // Process All
+    processBtn.addEventListener('click', async () => {
+        processBtn.disabled = true;
+        const format = formatSelect.value;
+        const quality = qualityRange.value;
+        processedImages = {}; 
+
+        for (let i = 0; i < fileQueue.length; i++) {
+            await convertImage(fileQueue[i], i, format, quality);
+        }
+
+        processBtn.disabled = false;
+        downloadAllBtn.style.display = 'block';
+    });
+
+    // Convert Single
+    async function convertImage(file, index, format, quality) {
+        const loader = document.getElementById(`load-${index}`);
+        const txt = document.getElementById(`txt-${index}`);
+        const dlBtn = document.getElementById(`dl-${index}`);
+        const resultDiv = document.getElementById(`res-${index}`);
+        
+        if(!loader) return; // Element removed
+
+        loader.style.display = 'block';
+        txt.style.display = 'none';
+
+        const formData = new FormData();
+        formData.append('image', file);
+        formData.append('format', format);
+        formData.append('quality', quality);
+
+        try {
+            const res = await fetch('/convert-single', { method: 'POST', body: formData });
+            const data = await res.json();
+
+            if (data.success) {
+                if(document.getElementById(`new-${index}`)) {
+                    document.getElementById(`new-${index}`).innerText = data.new_size;
+                    document.getElementById(`save-${index}`).innerText = data.savings_percent;
+                    resultDiv.style.display = 'block';
+                    
+                    const b64 = `data:${data.mime_type};base64,${data.image_data}`;
+                    dlBtn.href = b64;
+                    dlBtn.download = data.filename;
+                    dlBtn.classList.add('ready');
+                    
+                    processedImages[data.filename] = data.image_data;
+                }
+            } else {
+                console.error("Error: " + data.error);
+            }
+        } catch (e) { console.error(e); } 
+        finally {
+            if(loader) {
+                loader.style.display = 'none';
+                txt.style.display = 'block';
+            }
+        }
+    }
+
+    // Download Zip
+    downloadAllBtn.addEventListener('click', () => {
+        const zip = new JSZip();
+        if(Object.keys(processedImages).length === 0) {
+            alert("No images processed yet!");
+            return;
+        }
+
+        Object.entries(processedImages).forEach(([name, data]) => {
+            zip.file(name, data, {base64: true});
+        });
+        zip.generateAsync({type:"blob"}).then(blob => {
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = "optimized_images.zip";
+            link.click();
+        });
+    });
+
+    function formatBytes(bytes) {
+        if (!+bytes) return '0 B';
+        const k = 1024;
+        const sizes = ['B', 'KB', 'MB', 'GB'];
+        const i = Math.floor(Math.log(bytes) / Math.log(k));
+        return `${parseFloat((bytes / Math.pow(k, i)).toFixed(2))} ${sizes[i]}`;
+    }
+</script>
+</body>
+</html>
